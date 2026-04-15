@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>毕业刮刮乐</title>
+    <title>毕业刮刮乐 · Supabase 同步版</title>
     <style>
         * { margin:0; padding:0; box-sizing:border-box; user-select:none; }
         body { min-height:100vh; background: linear-gradient(145deg,#2e1e3e,#1b1228); display:flex; justify-content:center; align-items:center; font-family:system-ui,'Segoe UI',sans-serif; padding:20px; }
@@ -37,12 +37,14 @@
         .tip { margin-top:16px; font-size:0.75rem; color:#bcabdd; }
         .logout-btn { background:rgba(255,255,255,0.2); border:1px solid #ffdfa5; color:#ffdfa5; padding:6px 16px; border-radius:60px; cursor:pointer; margin-top:16px; font-size:0.8rem; }
         .hidden { display:none; }
+        .loading { opacity:0.6; pointer-events:none; }
     </style>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 <div id="loginContainer" class="card">
-    <h1 id="mainTitle">🎓 毕业刮刮乐</h1>
-    <div class="sub" id="loginSubtitle">请登录</div>
+    <h1>🎓 毕业刮刮乐</h1>
+    <div class="sub">请登录</div>
     <div class="login-form">
         <div class="input-group"><label>用户名</label><input type="text" id="username" placeholder="QK 或 XY"></div>
         <div class="input-group"><label>密码</label><input type="password" id="password" placeholder="输入密码"><div class="hint" id="pwdHint"></div></div>
@@ -53,50 +55,18 @@
 <div id="appContainer" class="card hidden">
     <div id="roleBasedUI"></div>
     <button class="logout-btn" id="logoutBtn">退出登录</button>
-    <footer id="footerText" style="margin-top:20px; font-size:0.7rem; color:#bcabdd;">💌 毕业快乐 · 专属惊喜</footer>
+    <footer style="margin-top:20px; font-size:0.7rem; color:#bcabdd;">💌 毕业快乐 · 云端同步</footer>
 </div>
 
 <script>
-    // ==================== 网站自定义配置 ====================
-    const SITE_CONFIG = {
-        title: "毕业惊喜刮刮乐",
-        mainTitle: "🎓 毕业刮刮乐 🎓",
-        loginSubtitle: "请登录",
-        user1Title: "📸 照片管理",
-        user2Title: "🎁 刮刮乐",
-        coatingText: "刮一刮",
-        coatingSubtext: "👇 滑动刮开 👇",
-        footerText: "💌 毕业快乐 · 专属惊喜",
-        tipUser1: "照片自动保存，供对方刮卡使用",
-        tipUser2: "滑动刮开涂层",
-        btnLogin: "进入",
-        btnLogout: "退出登录",
-        btnUpload: "📸 上传高清照片（最多10张）",
-        btnClear: "清空所有",
-        btnNewSurprise: "✨ 新惊喜",
-        btnResetPool: "重置池",
-        remainPrefix: "剩余: ",
-        toastNewSurprise: "✨ 新惊喜！还剩 ",
-        noPhotosMsg: "还没有照片",
-        waitPhotosMsg: "等待照片上传",
-        clearConfirm: "清空所有照片？用户2进度也会重置",
-        storageWarning: "💡 提示：高清照片可能占用较多存储，建议总大小不超过10MB"
-    };
-    document.title = SITE_CONFIG.title;
-    // 动态设置首页文本
-    document.getElementById('mainTitle').innerText = SITE_CONFIG.mainTitle;
-    document.getElementById('loginSubtitle').innerText = SITE_CONFIG.loginSubtitle;
-    document.getElementById('loginBtn').innerText = SITE_CONFIG.btnLogin;
-    document.getElementById('logoutBtn').innerText = SITE_CONFIG.btnLogout;
-    document.getElementById('footerText').innerText = SITE_CONFIG.footerText;
-    // ======================================================
+    // ========== 请替换成你的 Supabase 项目配置 ==========
+    const SUPABASE_URL = "https://cpmzfmquzfhlykrbuysa.supabase.co";  // 你的 API URL
+    const SUPABASE_ANON_KEY = "sb_publishable_b461tvO2CNzSACB_AXkb8A_73rD7pJt";	// 从 Project Settings → API 复制 anon public 密钥
+    // ===================================================
 
-    // ---------- 核心逻辑（与上一版完全相同，仅将硬编码文本替换为配置变量）----------
-    const STORAGE_PHOTOS = 'grad_photos';
-    const STORAGE_PROGRESS = 'grad_progress';
-    const W = 450, H = 800;
-    const BRUSH_SIZE = 45;
-    const COATING_COLOR = "#b28b5e";
+    const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    // 全局状态
     let currentUser = null;
     let photoList = [];
     let unusedIndices = [];
@@ -104,81 +74,219 @@
     let currentPhotoIndex = -1;
     let isDrawing = false, lastX = 0, lastY = 0, rafId = null;
     let scratchCanvas, scratchCtx, baseCanvas, baseCtx;
+    const W = 450, H = 800;
+    const BRUSH_SIZE = 45;
+    const COATING_COLOR = "#b28b5e";
 
-    function showToast(msg, duration=2000){
+    const loginContainer = document.getElementById('loginContainer');
+    const appContainer = document.getElementById('appContainer');
+    const roleBasedUI = document.getElementById('roleBasedUI');
+    const logoutBtn = document.getElementById('logoutBtn');
+    const usernameInput = document.getElementById('username');
+    const passwordInput = document.getElementById('password');
+    const loginBtn = document.getElementById('loginBtn');
+    const loginError = document.getElementById('loginError');
+    const pwdHint = document.getElementById('pwdHint');
+
+    function showToast(msg, duration=2000) {
         let toast = document.createElement('div');
         toast.innerText = msg;
         toast.style.cssText = `position:fixed; bottom:30px; left:50%; transform:translateX(-50%); background:#2a1c33cc; backdrop-filter:blur(8px); color:#ffefcf; padding:8px 20px; border-radius:40px; font-size:0.8rem; z-index:1000; white-space:nowrap;`;
         document.body.appendChild(toast);
         setTimeout(()=>toast.remove(), duration);
     }
-    function savePhotos(){ if(photoList.length) localStorage.setItem(STORAGE_PHOTOS, JSON.stringify(photoList)); else localStorage.removeItem(STORAGE_PHOTOS); }
-    function loadPhotos(){ const stored = localStorage.getItem(STORAGE_PHOTOS); photoList = stored ? JSON.parse(stored) : []; }
-    function saveProgress(){ const progress = { unusedIndices, appearedSet: Array.from(appearedSet) }; localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(progress)); }
-    function loadProgress(){
-        const stored = localStorage.getItem(STORAGE_PROGRESS);
-        if(stored){
-            const p = JSON.parse(stored);
-            unusedIndices = p.unusedIndices.filter(i=>i<photoList.length);
-            appearedSet = new Set(p.appearedSet.filter(i=>i<photoList.length));
-            const all = new Set([...unusedIndices, ...appearedSet]);
-            for(let i=0;i<photoList.length;i++) if(!all.has(i)) unusedIndices.push(i);
-            unusedIndices = [...new Set(unusedIndices)];
-            for(let i=unusedIndices.length-1;i>0;i--){ const j = Math.floor(Math.random()*(i+1)); [unusedIndices[i], unusedIndices[j]] = [unusedIndices[j], unusedIndices[i]]; }
-            saveProgress();
-        } else { initProgress(); }
+
+    // ---------- 云端数据操作 ----------
+    async function loadCloudData() {
+        const { data, error } = await supabase
+            .from('scratch_data')
+            .select('photos, scratched_indices')
+            .eq('id', 1)
+            .single();
+        if (error) {
+            console.error('加载数据失败:', error);
+            return false;
+        }
+        if (data) {
+            photoList = data.photos || [];
+            const scratched = data.scratched_indices || [];
+            appearedSet = new Set(scratched);
+            const total = photoList.length;
+            unusedIndices = [];
+            for (let i = 0; i < total; i++) {
+                if (!appearedSet.has(i)) unusedIndices.push(i);
+            }
+            for (let i = unusedIndices.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [unusedIndices[i], unusedIndices[j]] = [unusedIndices[j], unusedIndices[i]];
+            }
+            return true;
+        }
+        return false;
     }
-    function initProgress(){
-        if(!photoList.length){ unusedIndices=[]; appearedSet.clear(); return; }
-        unusedIndices = [...Array(photoList.length).keys()];
-        for(let i=unusedIndices.length-1;i>0;i--){ const j = Math.floor(Math.random()*(i+1)); [unusedIndices[i], unusedIndices[j]] = [unusedIndices[j], unusedIndices[i]]; }
+
+    async function updateCloudData(photos, scratchedIndices) {
+        const { error } = await supabase
+            .from('scratch_data')
+            .upsert({ id: 1, photos: photos, scratched_indices: scratchedIndices });
+        if (error) console.error('更新云端失败:', error);
+    }
+
+    async function uploadPhotos(files) {
+        if (currentUser !== 'QK') return;
+        const newFiles = Array.from(files);
+        if (photoList.length + newFiles.length > 10) {
+            showToast(`最多10张，当前${photoList.length}张`);
+            return;
+        }
+        let uploadedUrls = [];
+        for (let file of newFiles) {
+            const fileExt = file.name.split('.').pop();
+            const fileName = `${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`;
+            const { error } = await supabase.storage
+                .from('photos')
+                .upload(fileName, file);
+            if (error) {
+                console.error('上传失败:', error);
+                showToast(`上传失败: ${file.name}`);
+                continue;
+            }
+            const { data: { publicUrl } } = supabase.storage
+                .from('photos')
+                .getPublicUrl(fileName);
+            uploadedUrls.push(publicUrl);
+        }
+        if (uploadedUrls.length === 0) return;
+        const newPhotos = [...photoList, ...uploadedUrls];
+        photoList = newPhotos;
         appearedSet.clear();
-        saveProgress();
+        unusedIndices = [...Array(photoList.length).keys()];
+        for (let i = unusedIndices.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [unusedIndices[i], unusedIndices[j]] = [unusedIndices[j], unusedIndices[i]];
+        }
+        await updateCloudData(photoList, []);
+        showToast(`成功上传 ${uploadedUrls.length} 张照片`);
+        if (currentUser === 'QK') updateUser1Preview();
+        else if (currentUser === 'XY') {
+            if (photoList.length) {
+                currentPhotoIndex = 0;
+                drawPhotoOnBase(currentPhotoIndex);
+                resetCoating();
+                updateUser2UI();
+            } else {
+                drawPhotoOnBase(-1);
+                resetCoating();
+            }
+        }
+        const fileInput = document.getElementById('photoUpload');
+        if (fileInput) fileInput.value = '';
     }
-    function resetProgress(){
-        initProgress();
-        if(photoList.length && currentPhotoIndex===-1){ currentPhotoIndex = 0; drawPhotoOnBase(currentPhotoIndex); resetCoating(); }
-        else if(photoList.length){ resetCoating(); }
+
+    async function markPhotoAsScratched(index) {
+        const newScratched = Array.from(new Set([...Array.from(appearedSet), index]));
+        appearedSet.add(index);
+        await updateCloudData(photoList, newScratched);
+        unusedIndices = unusedIndices.filter(i => i !== index);
         updateUser2UI();
-        showToast('惊喜池已重置');
     }
-    function onPhotoPoolChanged(){
-        localStorage.removeItem(STORAGE_PROGRESS);
-        if(currentUser === 'XY'){
-            loadProgress();
-            if(photoList.length && currentPhotoIndex===-1){ currentPhotoIndex = 0; drawPhotoOnBase(currentPhotoIndex); resetCoating(); }
-            else if(!photoList.length){ drawPhotoOnBase(-1); resetCoating(); }
-            else { if(currentPhotoIndex>=photoList.length) currentPhotoIndex=0; drawPhotoOnBase(currentPhotoIndex); resetCoating(); }
+
+    async function resetScratchedPool() {
+        if (currentUser !== 'XY') return;
+        await updateCloudData(photoList, []);
+        showToast('惊喜池已重置');
+        await loadCloudData();
+        if (photoList.length) {
+            currentPhotoIndex = 0;
+            drawPhotoOnBase(currentPhotoIndex);
+            resetCoating();
             updateUser2UI();
+        } else {
+            drawPhotoOnBase(-1);
+            resetCoating();
         }
     }
-    function drawPhotoOnBase(idx){
-        if(!baseCtx) return;
-        if(idx<0 || idx>=photoList.length){
+
+    async function drawNewSurprise() {
+        if (photoList.length === 0) { showToast('还没有照片'); return false; }
+        if (unusedIndices.length === 0) {
+            await resetScratchedPool();
+            return false;
+        }
+        const rand = Math.floor(Math.random() * unusedIndices.length);
+        const selected = unusedIndices[rand];
+        unusedIndices.splice(rand, 1);
+        currentPhotoIndex = selected;
+        drawPhotoOnBase(currentPhotoIndex);
+        resetCoating();
+        await markPhotoAsScratched(selected);
+        showToast(`✨ 新惊喜！还剩 ${unusedIndices.length} 张`);
+        return true;
+    }
+
+    async function clearAllPhotos() {
+        if (confirm('清空所有照片？用户2进度也会重置')) {
+            const { data: files } = await supabase.storage.from('photos').list();
+            if (files) {
+                for (let file of files) {
+                    await supabase.storage.from('photos').remove([file.name]);
+                }
+            }
+            photoList = [];
+            appearedSet.clear();
+            unusedIndices = [];
+            await updateCloudData([], []);
+            if (currentUser === 'QK') updateUser1Preview();
+            else if (currentUser === 'XY') {
+                drawPhotoOnBase(-1);
+                resetCoating();
+                updateUser2UI();
+            }
+            showToast('已清空');
+        }
+    }
+
+    // ---------- 绘图函数 ----------
+    function drawPhotoOnBase(idx) {
+        if (!baseCtx) return;
+        if (idx < 0 || idx >= photoList.length) {
             baseCtx.fillStyle = "#f3e5c9";
             baseCtx.fillRect(0,0,W,H);
             baseCtx.fillStyle = "#a56b2f";
             baseCtx.font = "bold 24px system-ui";
             baseCtx.textAlign = "center";
             baseCtx.fillText("✨ 惊喜待揭 ✨", W/2, H/2);
-            if(photoList.length===0 && currentUser==='XY') baseCtx.fillText(SITE_CONFIG.waitPhotosMsg, W/2, H/2+50);
+            if (photoList.length===0 && currentUser==='XY') baseCtx.fillText("等待照片上传", W/2, H/2+50);
             return;
         }
         const img = new Image();
-        img.onload = ()=>{
+        img.onload = () => {
             baseCtx.clearRect(0,0,W,H);
             const imgRatio = img.width/img.height;
             const canvasRatio = W/H;
             let dw,dh,dx=0,dy=0;
-            if(imgRatio>canvasRatio){ dh = H; dw = img.width*(H/img.height); dx = (W-dw)/2; }
-            else { dw = W; dh = img.height*(W/img.width); dy = (H-dh)/2; }
+            if (imgRatio > canvasRatio) {
+                dh = H;
+                dw = img.width * (H / img.height);
+                dx = (W - dw)/2;
+            } else {
+                dw = W;
+                dh = img.height * (W / img.width);
+                dy = (H - dh)/2;
+            }
             baseCtx.drawImage(img, dx, dy, dw, dh);
         };
-        img.onerror = ()=>{ baseCtx.fillStyle = "#e0c8a8"; baseCtx.fillRect(0,0,W,H); baseCtx.fillStyle = "#b45f2b"; baseCtx.fillText("照片加载失败", W/2, H/2); };
+        img.onerror = () => {
+            baseCtx.fillStyle = "#e0c8a8";
+            baseCtx.fillRect(0,0,W,H);
+            baseCtx.fillStyle = "#b45f2b";
+            baseCtx.fillText("照片加载失败", W/2, H/2);
+        };
         img.src = photoList[idx];
     }
-    function drawCoating(){
-        if(!scratchCtx) return;
+
+    function drawCoating() {
+        if (!scratchCtx) return;
         scratchCtx.fillStyle = COATING_COLOR;
         scratchCtx.fillRect(0,0,W,H);
         scratchCtx.fillStyle = "#dbbc8c";
@@ -190,13 +298,13 @@
         scratchCtx.shadowBlur = 5;
         scratchCtx.textAlign = "center";
         scratchCtx.textBaseline = "middle";
-        scratchCtx.fillText(SITE_CONFIG.coatingText, W/2, H/2-20);
+        scratchCtx.fillText("刮一刮", W/2, H/2-20);
         scratchCtx.font = `${W*0.045}px "Segoe UI"`;
         scratchCtx.fillStyle = "#fae67a";
-        scratchCtx.fillText(SITE_CONFIG.coatingSubtext, W/2, H - H*0.12);
+        scratchCtx.fillText("👇 滑动刮开 👇", W/2, H - H*0.12);
         scratchCtx.shadowBlur = 0;
     }
-    function resetCoating(){ drawCoating(); }
+    function resetCoating() { drawCoating(); }
     function scratch(x,y,radius){
         if(!scratchCtx) return;
         scratchCtx.save();
@@ -238,44 +346,56 @@
         scratchCanvas.addEventListener('touchend', onEnd);
         scratchCanvas.addEventListener('touchcancel', onEnd);
     }
-    function drawNewSurprise(){
-        if(!photoList.length){ showToast(SITE_CONFIG.noPhotosMsg); return false; }
-        if(unusedIndices.length===0){ resetProgress(); if(unusedIndices.length===0) return false; }
-        const rand = Math.floor(Math.random() * unusedIndices.length);
-        const selected = unusedIndices[rand];
-        unusedIndices.splice(rand,1);
-        appearedSet.add(selected);
-        currentPhotoIndex = selected;
-        drawPhotoOnBase(currentPhotoIndex);
-        resetCoating();
-        saveProgress();
-        updateUser2UI();
-        showToast(`${SITE_CONFIG.toastNewSurprise}${unusedIndices.length} 张`);
-        return true;
-    }
-    function updateUser2UI(){
-        const remainSpan = document.getElementById('remainCount');
-        if(remainSpan) remainSpan.innerText = SITE_CONFIG.remainPrefix + unusedIndices.length;
-    }
-    function renderUser2(){
-        loadPhotos();
-        loadProgress();
-        if(photoList.length && currentPhotoIndex===-1){ currentPhotoIndex = 0; drawPhotoOnBase(currentPhotoIndex); resetCoating(); }
-        else if(!photoList.length){ drawPhotoOnBase(-1); resetCoating(); }
-        else { resetCoating(); }
-        updateUser2UI();
+
+    // ---------- UI 渲染 ----------
+    function renderUser1() {
         roleBasedUI.innerHTML = `
-            <h1>${SITE_CONFIG.user2Title}</h1>
+            <h1>📸 照片管理</h1>
+            <div class="upload-section">
+                <label class="upload-label" for="photoUpload">📸 上传高清照片（最多10张）</label>
+                <input type="file" id="photoUpload" accept="image/jpeg,image/png,image/jpg" multiple>
+                <div class="photo-preview" id="previewContainer"></div>
+                <div class="photo-count" id="photoCount">已上传 ${photoList.length} / 10</div>
+                <div class="storage-warning">💡 照片保存到云端，所有设备同步</div>
+                <button class="clear-btn" id="clearBtn">清空所有</button>
+            </div>
+            <div class="tip">照片自动同步，用户2可在任何设备刮卡</div>
+        `;
+        updateUser1Preview();
+        const fileInput = document.getElementById('photoUpload');
+        const clearBtn = document.getElementById('clearBtn');
+        fileInput?.addEventListener('change', (e) => uploadPhotos(e.target.files));
+        clearBtn?.addEventListener('click', clearAllPhotos);
+    }
+    function updateUser1Preview() {
+        const container = document.getElementById('previewContainer');
+        const countSpan = document.getElementById('photoCount');
+        if (container) {
+            container.innerHTML = '';
+            photoList.forEach((src,i) => {
+                const img = document.createElement('img');
+                img.src = src;
+                img.className = 'preview-img';
+                img.title = `照片${i+1}`;
+                container.appendChild(img);
+            });
+        }
+        if (countSpan) countSpan.innerText = `已上传 ${photoList.length} / 10`;
+    }
+
+    function renderUser2() {
+        roleBasedUI.innerHTML = `
+            <h1>🎁 刮刮乐</h1>
             <div class="canvas-container" style="position:relative; aspect-ratio:9/16;">
                 <canvas id="baseCanvas" width="${W}" height="${H}" style="width:100%; height:auto"></canvas>
                 <canvas id="scratchCanvas" width="${W}" height="${H}" style="width:100%; height:auto"></canvas>
             </div>
             <div class="info-panel">
-                <div class="remain-badge" id="remainCount">${SITE_CONFIG.remainPrefix}${unusedIndices.length}</div>
-                <button class="next-btn" id="nextBtn">${SITE_CONFIG.btnNewSurprise}</button>
-                <button class="reset-pool-btn" id="resetBtn">${SITE_CONFIG.btnResetPool}</button>
+                <div class="remain-badge" id="remainCount">剩余: ${unusedIndices.length}</div>
+                <button class="next-btn" id="nextBtn">✨ 新惊喜</button>
+                <button class="reset-pool-btn" id="resetBtn">重置池</button>
             </div>
-            <div class="tip">${SITE_CONFIG.tipUser2}</div>
+            <div class="tip">滑动刮开涂层，所有设备同步刮卡进度</div>
         `;
         baseCanvas = document.getElementById('baseCanvas');
         scratchCanvas = document.getElementById('scratchCanvas');
@@ -283,93 +403,95 @@
         scratchCtx = scratchCanvas.getContext('2d');
         bindScratchEvents();
         document.getElementById('nextBtn')?.addEventListener('click', drawNewSurprise);
-        document.getElementById('resetBtn')?.addEventListener('click', resetProgress);
-    }
-    let uploadingLock = false;
-    async function handleUpload(files){
-        if(uploadingLock){ showToast('请稍后...'); return; }
-        if(!files || files.length===0) return;
-        const newFiles = Array.from(files);
-        if(photoList.length + newFiles.length > 10){ showToast(`最多10张，当前${photoList.length}张`); return; }
-        uploadingLock = true;
-        let successCount = 0;
-        for(let file of newFiles){
-            const dataURL = await new Promise((resolve)=>{ const reader = new FileReader(); reader.onload = e=>resolve(e.target.result); reader.readAsDataURL(file); });
-            photoList.push(dataURL);
-            successCount++;
+        document.getElementById('resetBtn')?.addEventListener('click', resetScratchedPool);
+        if (photoList.length && currentPhotoIndex === -1) {
+            currentPhotoIndex = 0;
+            drawPhotoOnBase(currentPhotoIndex);
+            resetCoating();
+        } else if (!photoList.length) {
+            drawPhotoOnBase(-1);
+            resetCoating();
+        } else {
+            resetCoating();
         }
-        savePhotos();
-        updateUser1Preview();
-        showToast(`成功上传 ${successCount} 张高清照片`);
-        const fileInput = document.getElementById('photoUpload');
-        if(fileInput) fileInput.value = '';
-        onPhotoPoolChanged();
-        uploadingLock = false;
+        updateUser2UI();
     }
-    function updateUser1Preview(){
-        const container = document.getElementById('previewContainer');
-        const countSpan = document.getElementById('photoCount');
-        if(container){
-            container.innerHTML = '';
-            photoList.forEach((src,i)=>{ const img = document.createElement('img'); img.src = src; img.className = 'preview-img'; img.title = `照片${i+1}`; container.appendChild(img); });
+    function updateUser2UI() {
+        const remainSpan = document.getElementById('remainCount');
+        if (remainSpan) remainSpan.innerText = `剩余: ${unusedIndices.length}`;
+    }
+
+    // ---------- 登录与实时同步 ----------
+    let realtimeChannel = null;
+    async function initAfterLogin() {
+        await loadCloudData();
+        if (currentUser === 'QK') {
+            renderUser1();
+        } else if (currentUser === 'XY') {
+            renderUser2();
         }
-        if(countSpan) countSpan.innerText = `已上传 ${photoList.length} / 10`;
+        // 订阅实时变化
+        if (realtimeChannel) await supabase.removeChannel(realtimeChannel);
+        realtimeChannel = supabase.channel('scratch_changes')
+            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'scratch_data' }, async (payload) => {
+                await loadCloudData();
+                if (currentUser === 'QK') {
+                    updateUser1Preview();
+                } else if (currentUser === 'XY') {
+                    if (photoList.length && currentPhotoIndex === -1) {
+                        currentPhotoIndex = 0;
+                        drawPhotoOnBase(currentPhotoIndex);
+                        resetCoating();
+                    } else if (!photoList.length) {
+                        drawPhotoOnBase(-1);
+                        resetCoating();
+                    } else {
+                        drawPhotoOnBase(currentPhotoIndex);
+                        resetCoating();
+                    }
+                    updateUser2UI();
+                }
+            })
+            .subscribe();
     }
-    function clearAllPhotos(){
-        if(confirm(SITE_CONFIG.clearConfirm)) { photoList = []; savePhotos(); updateUser1Preview(); onPhotoPoolChanged(); showToast('已清空'); }
+
+    function checkLogin() {
+        const user = usernameInput.value.trim();
+        const pwd = passwordInput.value.trim();
+        if (user === 'QK' && pwd === '020303') {
+            currentUser = 'QK';
+            showApp();
+        } else if (user === 'XY' && pwd === '5-2') {
+            currentUser = 'XY';
+            showApp();
+        } else {
+            loginError.innerText = '用户名或密码错误';
+        }
     }
-    function renderUser1(){
-        loadPhotos();
-        updateUser1Preview();
-        roleBasedUI.innerHTML = `
-            <h1>${SITE_CONFIG.user1Title}</h1>
-            <div class="upload-section">
-                <label class="upload-label" for="photoUpload">${SITE_CONFIG.btnUpload}</label>
-                <input type="file" id="photoUpload" accept="image/jpeg,image/png,image/jpg" multiple>
-                <div class="photo-preview" id="previewContainer"></div>
-                <div class="photo-count" id="photoCount">已上传 ${photoList.length} / 10</div>
-                <div class="storage-warning">${SITE_CONFIG.storageWarning}</div>
-                <button class="clear-btn" id="clearBtn">${SITE_CONFIG.btnClear}</button>
-            </div>
-            <div class="tip">${SITE_CONFIG.tipUser1}</div>
-        `;
-        const fileInput = document.getElementById('photoUpload');
-        const clearBtn = document.getElementById('clearBtn');
-        fileInput?.addEventListener('change', (e)=>handleUpload(e.target.files));
-        clearBtn?.addEventListener('click', clearAllPhotos);
+    async function showApp() {
+        loginContainer.classList.add('hidden');
+        appContainer.classList.remove('hidden');
+        await initAfterLogin();
     }
-    function checkLogin(){
-        const user = document.getElementById('username').value.trim();
-        const pwd = document.getElementById('password').value.trim();
-        if(user === 'QK' && pwd === '020303'){ currentUser = 'QK'; showApp(); }
-        else if(user === 'XY' && pwd === '5-2'){ currentUser = 'XY'; showApp(); }
-        else { document.getElementById('loginError').innerText = '用户名或密码错误'; }
-    }
-    function showApp(){
-        document.getElementById('loginContainer').classList.add('hidden');
-        document.getElementById('appContainer').classList.remove('hidden');
-        if(currentUser === 'QK') renderUser1();
-        else renderUser2();
-    }
-    function logout(){
+    function logout() {
+        if (realtimeChannel) supabase.removeChannel(realtimeChannel);
         currentUser = null;
-        document.getElementById('loginContainer').classList.remove('hidden');
-        document.getElementById('appContainer').classList.add('hidden');
-        document.getElementById('username').value = '';
-        document.getElementById('password').value = '';
-        document.getElementById('loginError').innerText = '';
+        loginContainer.classList.remove('hidden');
+        appContainer.classList.add('hidden');
+        usernameInput.value = '';
+        passwordInput.value = '';
+        loginError.innerText = '';
     }
-    function updateHint(){
-        const user = document.getElementById('username').value.trim();
-        const hintDiv = document.getElementById('pwdHint');
-        if(user === 'QK') hintDiv.innerText = '提示：生日日期';
-        else if(user === 'XY') hintDiv.innerText = '提示：我们合住的第一个宿舍门牌';
-        else hintDiv.innerText = '';
+    function updateHint() {
+        const user = usernameInput.value.trim();
+        if (user === 'QK') pwdHint.innerText = '提示：生日日期';
+        else if (user === 'XY') pwdHint.innerText = '提示：我们合住的第一个宿舍门牌';
+        else pwdHint.innerText = '';
     }
-    document.getElementById('username').addEventListener('input', updateHint);
-    document.getElementById('loginBtn').addEventListener('click', checkLogin);
-    document.getElementById('logoutBtn').addEventListener('click', logout);
-    document.getElementById('password').addEventListener('keypress', e=>{ if(e.key==='Enter') checkLogin(); });
+    usernameInput.addEventListener('input', updateHint);
+    loginBtn.addEventListener('click', checkLogin);
+    logoutBtn.addEventListener('click', logout);
+    passwordInput.addEventListener('keypress', e => { if (e.key === 'Enter') checkLogin(); });
 </script>
 </body>
 </html>
